@@ -229,6 +229,8 @@ def verify_inventory_data_integrity(data):
     month_order = MONTH_ORDER
     mismatches = []
     total_checks = 0
+    audited_locations = set()
+    audited_periods = set()
 
     for item in items:
         recs = data["items"].get(item, [])
@@ -248,6 +250,10 @@ def verify_inventory_data_integrity(data):
                 r = sorted_recs[i]
                 m = r["month"]
                 total_checks += 1
+                audited_locations.add(k)
+                year = str(r.get("year", "")).strip()
+                if len(year) == 4 and year.isascii() and year.isdecimal():
+                    audited_periods.add((year, month_order.index(m)))
 
                 exp_cl_new = (r.get("opening_new", 0) or 0) + (r.get("add_new", 0) or 0) - (r.get("del_new", 0) or 0)
                 exp_cl_used = (r.get("opening_used", 0) or 0) + (r.get("add_used", 0) or 0) - (r.get("del_used", 0) or 0)
@@ -284,7 +290,9 @@ def verify_inventory_data_integrity(data):
     return {
         "status": "PASS" if not mismatches else "WARNING",
         "total_checks": total_checks,
-        "mismatches": mismatches
+        "mismatches": mismatches,
+        "location_count": len(audited_locations),
+        "periods": sorted(audited_periods),
     }
 
 
@@ -300,9 +308,29 @@ def render_overview():
     # Automated Integrity & Carryover Audit
     audit_res = verify_inventory_data_integrity(data)
     if audit_res["status"] == "PASS":
+        coverage = []
+        location_count = audit_res["location_count"]
+        if location_count:
+            location_label = "location" if location_count == 1 else "locations"
+            coverage.append(f"{location_count} {location_label}")
+
+        periods = audit_res["periods"]
+        if periods:
+            first_year, first_month_index = periods[0]
+            last_year, last_month_index = periods[-1]
+            first_month = MONTH_ORDER[first_month_index][:3]
+            last_month = MONTH_ORDER[last_month_index][:3]
+            if len(periods) == 1:
+                coverage.append(f"{first_month} {first_year}")
+            elif first_year == last_year:
+                coverage.append(f"{first_month}–{last_month} {last_year}")
+            else:
+                coverage.append(f"{first_month} {first_year}–{last_month} {last_year}")
+
+        audit_scope = f" ({', '.join(coverage)})" if coverage else ""
         st.markdown(
             f'<div style="background:{COLORS["card"]}; border:1px solid {COLORS["sage"]}; border-radius:10px; padding:10px 16px; margin-bottom:18px; display:flex; align-items:center; justify-content:space-between; font-size:12.5px;">'
-            f'<span><span style="color:{COLORS["sage"]}; font-weight:600;">✅ Automated Audit Passed</span> &nbsp;·&nbsp; Verified month-over-month carryover &amp; balance equations across {audit_res["total_checks"]} records (14 locations, Jan–Aug 2026).</span>'
+            f'<span><span style="color:{COLORS["sage"]}; font-weight:600;">✅ Automated Audit Passed</span> &nbsp;·&nbsp; Verified month-over-month carryover &amp; balance equations across {audit_res["total_checks"]} records{audit_scope}.</span>'
             f'<span style="font-family:\'JetBrains Mono\',monospace; font-size:11px; color:{COLORS["ink_soft"]}; font-weight:600;">0 ERRORS</span>'
             f'</div>',
             unsafe_allow_html=True
